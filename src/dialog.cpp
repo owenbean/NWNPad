@@ -38,6 +38,9 @@ struct State {
     int scroll = 0;
     double openTime = 0, textTime = 0;
     bool hasReplies = false;
+    bool logOpen = false;
+    bool logSnapBottom = false;
+    float logScroll = 0;
 } DS;
 
 void* GIG() { void* in = Internal(); return in ? F<void*>(in, OFS::In_GuiInGame) : nullptr; }
@@ -57,7 +60,7 @@ void hk_ShowDialogEntry(void* gig, void* text, uint32_t p3, uint32_t speaker) {
     DS.replies.clear();
     DS.hasReplies = false;
     DS.sel = 0; DS.scroll = 0;
-    if (!DS.active) DS.openTime = g_pad.now;
+    if (!DS.active) { DS.openTime = g_pad.now; DS.logOpen = false; DS.logScroll = 0; }
     DS.textTime = g_pad.now;
     DS.active = true;
     Log("dialog entry from %08x '%s'", speaker, DS.name.c_str());
@@ -91,6 +94,88 @@ void Select(int idx) {
     typedef void (*fn)(void*, int);
     ((fn)A(VA_HandleDialogSelection))(g, idx);
 }
+
+void DrawLogOverlay(float a) {
+    R::Rect(0, 0, (float)W(), (float)H(), Col(0, 0, 0, (int)(145 * a)));
+    float w = fminf(px(1200), W() - px(80));
+    float h = fminf(px(760), H() - px(160));
+    float x = (W() - w) * 0.5f;
+    float y = (H() - h) * 0.5f - px(24);
+    float pad = px(28);
+    UIK::Panel(x, y, w, h, px(18), a);
+
+    // cached layout for the current conversation, refreshed only when the log or dimensions change
+    struct Entry { std::string speaker, text; float h; bool player, showSpeaker; };
+    static Talk cachedTalk;
+    static std::vector<Entry> entries;
+    static float total = 0, lastW = -1, lastFs = -1;
+    static uint32_t lastVer = 0;
+    const float fs = px(22), fsWho = px(18), sp = 1.24f;
+    const float indent = px(34);
+    float bodyX = x + pad, bodyY = y + pad + px(54);
+    float bodyW = w - pad * 2, bodyH = h - (bodyY - y) - pad;
+    uint32_t ver = TalkLog_Version();
+    if (ver != lastVer || bodyW != lastW || fs != lastFs) {
+        lastVer = ver; lastW = bodyW; lastFs = fs;
+        entries.clear(); total = 0;
+        cachedTalk = Talk();
+        if (TalkLog_Current(cachedTalk)) {
+            std::string prevSpeaker;
+            for (const auto& l : cachedTalk.lines) {
+                Entry e;
+                e.player = l.player;
+                e.speaker = l.player ? std::string() : (l.who.empty() ? cachedTalk.npc : l.who);
+                e.showSpeaker = !e.player && !e.speaker.empty() && e.speaker != prevSpeaker;
+                prevSpeaker = e.player ? std::string() : e.speaker;
+                e.text = l.text;
+                float lw = bodyW - px(22) - (e.player ? indent : px(4));
+                e.h = TextWrap(FONT_BODY, fs, 0, 0, lw, e.text.c_str(), Theme::Text, 0, sp, true);
+                if (e.showSpeaker) total += px(26);
+                total += e.h + px(12);
+                entries.push_back(std::move(e));
+            }
+        }
+    }
+
+    std::string title = cachedTalk.npc.empty() ? "Conversation Log" : cachedTalk.npc + "  ·  Conversation Log";
+    TextFit(FONT_TITLE, px(28), x + pad, y + pad - px(4), bodyW - px(140), title.c_str(), Theme::Gold.alpha(a));
+    if (!entries.empty()) {
+        char cnt[32]; snprintf(cnt, sizeof cnt, "%d %s", (int)entries.size(), entries.size() == 1 ? "line" : "lines");
+        TextRight(FONT_BODY, px(18), x + w - pad, y + pad + px(4), cnt, Theme::TextDim.alpha(a));
+    }
+    RoundRect(x + pad, y + pad + px(40), bodyW, px(1), 0, Theme::Line.alpha(0.6f * a));
+
+    float maxS = fmaxf(0.0f, total - bodyH + px(8));
+    if (DS.logSnapBottom) { DS.logScroll = maxS; DS.logSnapBottom = false; }
+    DS.logScroll = fminf(fmaxf(DS.logScroll, 0.0f), maxS);
+
+    PushClip(bodyX - px(4), bodyY, bodyW + px(8), bodyH);
+    if (entries.empty()) {
+        TextCentered(FONT_BODY, px(22), x + w * 0.5f, bodyY + bodyH * 0.45f, "Nothing spoken yet", Theme::TextFaint.alpha(a));
+    } else {
+        float cy = bodyY - DS.logScroll;
+        for (const auto& e : entries) {
+            float blockH = (e.showSpeaker ? px(26) : 0) + e.h + px(12);
+            if (cy + blockH > bodyY - px(40) && cy < bodyY + bodyH + px(40)) {
+                if (e.showSpeaker) Text(FONT_TITLE, fsWho, bodyX + px(4), cy, e.speaker.c_str(), Theme::GoldDim.alpha(a));
+                float ty = cy + (e.showSpeaker ? px(26) : 0);
+                float lx = bodyX + (e.player ? indent : px(4));
+                float lw = bodyW - px(22) - (e.player ? indent : px(4));
+                if (e.player) RoundRect(lx - px(12), ty + px(4), px(3), fmaxf(px(14), e.h - px(6)), px(1), Col(150, 185, 225, (int)(200 * a)));
+                TextWrap(FONT_BODY, fs, lx, ty, lw, e.text.c_str(), (e.player ? Col(176, 200, 228) : Theme::Text).alpha(0.95f * a), 0, sp);
+            }
+            cy += blockH;
+        }
+    }
+    PopClip();
+    if (maxS > 0) {
+        float thumb = fmaxf(px(28), bodyH * bodyH / total);
+        RoundRect(bodyX + bodyW - px(6), bodyY + (bodyH - thumb) * (DS.logScroll / maxS), px(4), thumb, px(2), Theme::GoldDim.alpha(a));
+    }
+
+    HintItem hints[] = {{GL_DPAD, "Scroll"}, {GL_LB, "Page"}, {GL_X, "Close"}, {GL_B, "Back"}};
+    UI_DrawHints(hints, 4, a);
+}
 }  // namespace
 
 void Dialog_InstallHooks() {
@@ -112,12 +197,13 @@ bool Dialog_Active() {
     if (DS.active && !DlgPanel()) {
         // the game may drop and recreate the panel between lines: only close after a short absence
         if (goneSince < 0) goneSince = g_pad.now;
-        if (g_pad.now - goneSince > 0.3) { DS.active = false; goneSince = -1; Log("dialog closed"); }
+        if (g_pad.now - goneSince > 0.3) { DS.active = false; DS.logOpen = false; goneSince = -1; Log("dialog closed"); }
     }
     if (DS.active && !UI_PadPresent()) {
         // pad gone: give the conversation back to the game's own panel
         void* p = DlgPanel();
         Gui_ShowPanel(p);
+        DS.logOpen = false;
         return false;
     }
     return DS.active;
@@ -129,6 +215,18 @@ static int ReplyCount() { return DS.hasReplies ? (int)DS.replies.size() : 0; }
 bool Dialog_Input() {
     if (!Dialog_Active()) return false;
     HidePanel();
+    if (DS.logOpen) {
+        if (g_pad.Pressed(PB_X) || g_pad.Pressed(PB_B)) { DS.logOpen = false; return true; }
+        float spd = px(700.0f) * (float)g_pad.dt;
+        if (fabsf(g_pad.ry) > 0.2f) DS.logScroll -= g_pad.ry * spd;
+        if (fabsf(g_pad.ly) > 0.2f) DS.logScroll -= g_pad.ly * spd;
+        if (g_pad.Repeat(PB_DUP)) DS.logScroll -= px(90.0f);
+        if (g_pad.Repeat(PB_DDOWN)) DS.logScroll += px(90.0f);
+        if (g_pad.Repeat(PB_LB)) DS.logScroll -= px(340.0f);
+        if (g_pad.Repeat(PB_RB)) DS.logScroll += px(340.0f);
+        return true;
+    }
+    if (g_pad.Pressed(PB_X)) { DS.logOpen = true; DS.logSnapBottom = true; return true; }
     int n = ReplyCount();
     if (n > 0) {
         if (g_pad.Repeat(PB_DUP) || g_pad.Repeat(PB_LUP)) DS.sel = (DS.sel + n - 1) % n;
@@ -147,6 +245,8 @@ void Dialog_Draw() {
     if (!Dialog_Active()) return;
     float t = (float)fmin(1.0, (g_pad.now - DS.openTime) / 0.18);
     float ease = 1 - (1 - t) * (1 - t);
+    float a = ease;
+    if (DS.logOpen) { DrawLogOverlay(a); return; }
     float w = fminf(px(1280), W() - px(80));
     float x = (W() - w) * 0.5f;
     float port = px(150);
@@ -170,7 +270,6 @@ void Dialog_Draw() {
     float portH = port * 400.0f / 256.0f;                  // the whole picture (top 400 of 512 rows)
     if (h < portH + pad * 2) h = portH + pad * 2;
     float y = H() - h - px(96) + (1 - ease) * px(40);
-    float a = ease;
     UIK::Panel(x, y, w, h, px(18), a);
     // portrait
     void* sp = GetObj(DS.speaker);
@@ -214,8 +313,9 @@ void Dialog_Draw() {
     }
     PopClip();
     // hints
-    HintItem hints[3]; int hn = 0;
+    HintItem hints[4]; int hn = 0;
     if (n > 0) { hints[hn++] = {GL_DPAD, "Choose"}; hints[hn++] = {GL_A, "Reply"}; }
+    hints[hn++] = {GL_X, "Log"};
     hints[hn++] = {GL_B, "Leave"};
     UI_DrawHints(hints, hn, a);
 }

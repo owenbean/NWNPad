@@ -255,6 +255,13 @@ std::vector<Talk> TalkLog_ForQuest(const std::string& title) {
 
 uint32_t TalkLog_Version() { return g_ver; }
 
+bool TalkLog_Current(Talk& out) {
+    std::lock_guard<std::recursive_mutex> lk(g_mx);
+    if (!g_open || g_talks.empty()) return false;
+    out = g_talks.back();
+    return !out.lines.empty();
+}
+
 std::set<uint32_t> TalkLog_MovedBy(const std::string& title) {
     std::lock_guard<std::recursive_mutex> lk(g_mx);
     std::set<uint32_t> r;

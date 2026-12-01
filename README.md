@@ -190,8 +190,9 @@ and merchant windows; the right stick scrolls them.
 
 ### Conversations
 
-D-pad / left stick choose a reply, A answers (or continues), B leaves. The speaker's full portrait
-is shown next to the text.
+D-pad / left stick choose a reply, A answers (or continues), X toggles a scrollable log of
+everything said in the conversation so far, B leaves. The speaker's full portrait is shown next
+to the text.
 
 ### Loot (chests, corpses, bags)
 

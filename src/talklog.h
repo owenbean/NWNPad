@@ -21,6 +21,7 @@ void TalkLog_Replies(const std::vector<std::string>& replies);
 void TalkLog_Frame(bool conversationOpen);
 void TalkLog_GameLoaded(uint32_t number, const std::string& name);   // server LoadGame (single player)
 uint32_t TalkLog_Version();                                          // changes whenever the log does
+bool TalkLog_Current(Talk& out);                                     // the conversation currently open
 std::vector<Talk> TalkLog_All();                                     // newest first
 std::vector<Talk> TalkLog_ForQuest(const std::string& title);        // newest first
 std::set<uint32_t> TalkLog_MovedBy(const std::string& title);       // who you talked to when this quest moved on (ids, high bit off)
