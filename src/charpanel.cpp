@@ -58,7 +58,7 @@ struct Model {
     int level = -1;
     bool menu = false;                                    // only buttons: shown as a menu
     bool portraits = false;                               // portrait picker
-    std::vector<std::string> pics; int picSel = -1;
+    std::vector<std::string> pics; int picSel = -1, picTotal = 0;
 };
 
 Model g_m;
@@ -74,22 +74,41 @@ const char* STEPS[] = {"GenderButton", "RaceButton", "PortraitButton", "ClassBut
 struct Step { void* b = nullptr; std::string label; bool done = false, en = false, next = false; };
 std::vector<Step> g_steps;
 // portrait picker (CCharacterPortraitPanel): CGuiPortraitSelect at +0x378, resrefs (17 bytes) +0x408 / count +0x410,
-// its tab set at +0xf0 (selected index at tab set +0x10)
+// its tab set at +0xf0 (selected index +0x10, button array +0x18, button count +0x20)
 const size_t PORT_Select = 0x378, PS_Refs = 0x408, PS_Count = 0x410, PS_Tabs = 0xf0;
 int g_picCur = 0;
 void BuildPortraits(Model& m) {
     char* ps = (char*)m.panel + PORT_Select;
+    if (!Readable(ps, PS_Count + 4)) return;
     int n = F<int>(ps, PS_Count);
     char* refs = F<char*>(ps, PS_Refs);
     if (n < 0 || n > 5000 || !refs || !Readable(refs, (size_t)n * 17)) return;
-    for (int i = 0; i < n; i++) { char r[17] = {}; memcpy(r, refs + i * 17, 16); m.pics.push_back(r); }
-    m.picSel = F<int>(ps + PS_Tabs, 0x10);
+    char* ts = ps + PS_Tabs;
+    void** arr = F<void**>(ts, 0x18);
+    int tabCount = F<int>(ts, 0x20);
+    if (tabCount <= 0 || tabCount > 5000 || !arr || !Readable(arr, (size_t)tabCount * 8)) return;
+    int count = std::min(n, tabCount);
+    for (int i = 0; i < count; i++) { char r[17] = {}; memcpy(r, refs + i * 17, 16); m.pics.push_back(r); }
+    int sel = F<int>(ts, 0x10);
+    m.picSel = (sel >= 0 && sel < count) ? sel : -1;
+    m.picTotal = n;
     m.portraits = true;
 }
 void PickPortrait(int i) {
+    if (!g_m.panel || !Readable((char*)g_m.panel + PORT_Select + PS_Tabs, 0x28)) return;
+    char* ts = (char*)g_m.panel + PORT_Select + PS_Tabs;
+    void** arr = F<void**>(ts, 0x18);
+    int n = F<int>(ts, 0x20);
+    if (!arr || n <= 0 || n > 5000 || i < 0 || i >= n) return;
+    if (!Readable(arr + i, 8) || !arr[i] || !Readable(arr[i], 0x20)) return;
     typedef void (*tab_t)(void*, int);
     static tab_t fTab = (tab_t)GetProcAddress(GetModuleHandleA(nullptr), "?HandleTabClick@CGuiTabSet@@IEAAXH@Z");
-    if (fTab) fTab((char*)g_m.panel + PORT_Select + PS_Tabs, i);
+    static void** s_cur = (void**)GetProcAddress(GetModuleHandleA(nullptr), "?s_pCurrentEventObject@CGuiObject@@1PEAV1@EA");
+    if (!fTab) return;
+    void* prev = s_cur ? *s_cur : nullptr;
+    if (s_cur) *s_cur = arr[i];
+    fTab(ts, i);
+    if (s_cur) *s_cur = prev;
 }
 void BuildSteps(void* panel) {
     g_steps.clear();
@@ -421,9 +440,11 @@ void CharPanel_Frame() {
         g_waitRelease = true;
         if (p) {
             Log("charpanel: %s", ClassName(p)); Build(p);
+            if (g_m.portraits) Log("charpanel: portraits %d/%d (sel %d)", (int)g_m.pics.size(), g_m.picTotal, g_m.picSel);
+            else if (g_m.cls == "CCharacterPortraitPanel") { g_classic = p; g_panel = nullptr; return; }
             for (int i = 0; i < (int)g_m.lists.size() && i < 4; i++) if (g_m.lists[i].sel >= 0) g_cursor[i] = g_m.lists[i].sel;
             for (int i = 0; g_m.menu && i < (int)g_steps.size(); i++) if (g_steps[i].next) g_menuSel = i;
-            g_picCur = g_m.picSel > 0 ? g_m.picSel : 0;
+            g_picCur = (g_m.picSel >= 0 && g_m.picSel < (int)g_m.pics.size()) ? g_m.picSel : 0;
         }
     }
     if (!p) return;
@@ -461,6 +482,7 @@ bool CharPanel_Input() {
         if (g_pad.Repeat(PB_LB)) c -= COLS * 3;
         if (n) { c = std::max(0, std::min(n - 1, c)); if (c != g_picCur) { g_picCur = c; PickPortrait(c); } }
         if (n && (g_pad.Pressed(PB_A) || g_pad.Pressed(PB_START))) { if (m.picSel != g_picCur) PickPortrait(g_picCur); Press(Button("OkButton")); }
+        if (g_pad.Pressed(PB_X)) { g_classic = g_panel; return true; }
         if (g_pad.Pressed(PB_B)) Press(Button("CancelButton"));
         return true;
     }
@@ -636,37 +658,36 @@ void CharPanel_Draw() {
         float cw = (gw - px(12) * (COLS - 1)) / COLS, chh = cw * 1.56f;
         float gy = ly, gh = bottom - px(56) - gy;
         int n = (int)m.pics.size();
+        int cur = n ? std::max(0, std::min(n - 1, g_picCur)) : 0;
         int visRows = std::max(1, (int)((gh + px(12)) / (chh + px(12))));
+        int rows = (n + COLS - 1) / COLS;
         static int top = 0;
-        int row = g_picCur / COLS;
+        int row = cur / COLS;
         if (row < top) top = row;
         if (row >= top + visRows) top = row - visRows + 1;
-        std::string big = g_picCur < n ? m.pics[g_picCur] : std::string();
+        int maxTop = std::max(0, rows - visRows);
+        if (top > maxTop) top = maxTop;
+        if (top < 0) top = 0;
+        std::string big = n ? m.pics[cur] : std::string();
         uint32_t bt = big.empty() ? 0 : Res_Texture((big + "h").c_str());
         if (!bt && !big.empty()) bt = Res_Texture((big + "l").c_str());
         RoundRect(lx, ly, pw, ph, px(12), Col(20, 17, 14, (int)(200 * a)));
         if (bt) ImageRounded(bt, lx, ly, pw, ph, px(12), Col(255, 255, 255).alpha(a), 0, 0, 1, 0.78125f);
         RoundRectBorder(lx, ly, pw, ph, px(12), px(1.5f), Theme::Line.alpha(a));
-        char cnt[32]; snprintf(cnt, sizeof cnt, "%d / %d", g_picCur + 1, n);
+        char cnt[32]; snprintf(cnt, sizeof cnt, "%d / %d", n ? cur + 1 : 0, n);
         TextCentered(FONT_BODY, px(18), lx + pw * 0.5f, ly + ph + px(14), cnt, Theme::TextDim.alpha(a));
         PushClip(gx - px(4), gy - px(4), gw + px(8), gh + px(8));
-        int loads = 0;
         for (int i = top * COLS; i < n && i < (top + visRows + 1) * COLS; i++) {
             int r = i / COLS - top, c = i % COLS;
             float cx = gx + c * (cw + px(12)), cy = gy + r * (chh + px(12));
             std::string ref = m.pics[i] + "m";
-            static std::map<std::string, uint32_t> got;
-            uint32_t t = 0;
-            auto gi = got.find(ref);
-            if (gi != got.end()) t = gi->second;
-            else if (loads < 4) { t = got[ref] = Res_Texture(ref.c_str()); loads++; }   // a few new textures per frame
+            uint32_t t = Res_Texture(ref.c_str());   // Res_Texture caches loaded/missing textures and throttles per-frame loads
             RoundRect(cx, cy, cw, chh, px(8), Col(20, 17, 14, (int)(200 * a)));
-            if (t) ImageRounded(t, cx, cy, cw, chh, px(8), (i == g_picCur ? Col(255, 255, 255) : Col(200, 200, 200)).alpha(a), 0, 0, 1, 0.78125f);   // portrait art fills the top 100/128 of the texture
-            if (i == g_picCur) { RoundRectBorder(cx - px(3), cy - px(3), cw + px(6), chh + px(6), px(10), px(3), Theme::Gold.alpha(a)); }
+            if (t) ImageRounded(t, cx, cy, cw, chh, px(8), (i == cur ? Col(255, 255, 255) : Col(200, 200, 200)).alpha(a), 0, 0, 1, 0.78125f);   // portrait art fills the top 100/128 of the texture
+            if (i == cur) { RoundRectBorder(cx - px(3), cy - px(3), cw + px(6), chh + px(6), px(10), px(3), Theme::Gold.alpha(a)); }
             else if (i == m.picSel) RoundRectBorder(cx, cy, cw, chh, px(8), px(1.5f), Theme::GoldDim.alpha(a));
         }
         PopClip();
-        int rows = (n + COLS - 1) / COLS;
         UIK::Scrollbar(x + w - px(24), gy, gh, top, visRows, rows);
     } else if (m.menu) {
         // creation hub: the steps in order, the character so far on the right
@@ -797,6 +818,8 @@ void CharPanel_Draw() {
         ax += UIK::Hint(g, lab.c_str(), ax, ay, px(28), al) + px(30);
     };
     if (m.portraits) {
+        const char* xLab = m.picTotal > (int)m.pics.size() ? "All portraits (classic)" : "Classic picker";
+        ax += UIK::Hint(GL_X, xLab, ax, ay, px(28), a) + px(30);
     } else if (m.menu) {
         hint(GL_START, Button("PlayButton"), "Play");
         hint(GL_BACK, Button("ResetButton"), "Reset");
