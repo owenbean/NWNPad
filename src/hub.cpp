@@ -706,14 +706,9 @@ void DrawInventory(float x, float y, float w, float h, float a) {
             bool sel = HS.focus == 1 && i == HS.sel;
             RoundRect(rx, ry, rw, rh, px(8), (it.usable ? Col(40, 34, 26) : Col(120, 30, 24)).alpha(0.85f * a));
             InvItem shown = it; shown.usable = true;               // the whole footprint is red already
-            float isz = fminf(rw, rh) - px(6);
-            // tall / wide icons fill the footprint (the icon keeps its aspect inside the square it gets)
-            float iw = fminf(rw - px(6), rh - px(6));
-            if (c.w != c.h) isz = fmaxf(rw, rh) - px(6);
-            float ix = rx + (rw - isz) * 0.5f, iy = ry + (rh - isz) * 0.5f;
-            (void)iw;
+            float pad = px(3);
             PushClip(rx, ry, rw, rh);
-            Inv::DrawIcon(shown, ix, iy, isz, a);
+            Inv::DrawIconRect(shown, rx + pad, ry + pad, rw - pad * 2, rh - pad * 2, a);
             PopClip();
             if (!it.identified) Circle(rx + px(10), ry + px(10), px(4), Col(150, 170, 220).alpha(a));
             if (it.stack > 1) {

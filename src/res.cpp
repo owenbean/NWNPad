@@ -88,6 +88,47 @@ std::string Tlk(uint32_t strref) {
 }
 
 // ---- texture decoding ------------------------------------------------------------------------
+// NWN stores DDS textures bottom-up (OpenGL origin); our renderer samples top-down (v = 0 at top).
+// Losslessly flip each compressed DXT1/DXT5 mip level vertically in-place.
+static void FlipDXTMip(uint8_t* dst, const uint8_t* src, int mw, int mh, bool dxt5) {
+    int block = dxt5 ? 16 : 8;
+    int bw = (mw + 3) / 4;
+    int bh = (mh + 3) / 4;
+    int rowBytes = bw * block;
+    for (int by = 0; by < bh; by++) {
+        const uint8_t* srow = src + (size_t)(bh - 1 - by) * rowBytes;
+        uint8_t* drow = dst + (size_t)by * rowBytes;
+        memcpy(drow, srow, rowBytes);
+        if (mh < 2) continue;
+        for (int bx = 0; bx < bw; bx++) {
+            uint8_t* b = drow + (size_t)bx * block;
+            if (dxt5) {
+                // DXT5 alpha block: bytes 0..1 are a0/a1, bytes 2..7 are four 12-bit rows (little-endian)
+                uint64_t bits = 0;
+                for (int k = 0; k < 6; k++) bits |= (uint64_t)b[2 + k] << (8 * k);
+                uint64_t r0 = (bits >>  0) & 0xfffu;
+                uint64_t r1 = (bits >> 12) & 0xfffu;
+                uint64_t r2 = (bits >> 24) & 0xfffu;
+                uint64_t r3 = (bits >> 36) & 0xfffu;
+                uint64_t nb = mh == 2 ? (r1 | (r0 << 12) | (r2 << 24) | (r3 << 36))
+                            : mh == 3 ? (r2 | (r1 << 12) | (r0 << 24) | (r3 << 36))
+                                      : (r3 | (r2 << 12) | (r1 << 24) | (r0 << 36));
+                for (int k = 0; k < 6; k++) b[2 + k] = (uint8_t)((nb >> (8 * k)) & 0xffu);
+                b += 8;   // advance to DXT1 color block
+            }
+            // DXT1 color block: bytes 0..3 are c0/c1, bytes 4..7 are four 8-bit rows
+            if (mh == 2) {
+                uint8_t t = b[4]; b[4] = b[5]; b[5] = t;
+            } else if (mh == 3) {
+                uint8_t t = b[4]; b[4] = b[6]; b[6] = t;
+            } else {
+                uint8_t t = b[4]; b[4] = b[7]; b[7] = t;
+                t = b[5]; b[5] = b[6]; b[6] = t;
+            }
+        }
+    }
+}
+
 static uint32_t UploadDXT(const uint8_t* d, size_t n, int w, int h, bool dxt5, int& outW, int& outH) {
     int fmt = dxt5 ? GL_COMPRESSED_RGBA_S3TC_DXT5_EXT : GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
     int block = dxt5 ? 16 : 8;
@@ -100,8 +141,15 @@ static uint32_t UploadDXT(const uint8_t* d, size_t n, int w, int h, bool dxt5, i
         mw = mw > 1 ? mw / 2 : 1; mh = mh > 1 ? mh / 2 : 1;
     }
     if (!mips) return 0;
+    std::vector<uint8_t> flipped(used);
+    size_t off = 0; mw = w; mh = h;
+    for (int i = 0; i < mips; i++) {
+        FlipDXTMip(flipped.data() + off, d + off, mw, mh, dxt5);
+        off += (size_t)sizes[i];
+        mw = mw > 1 ? mw / 2 : 1; mh = mh > 1 ? mh / 2 : 1;
+    }
     outW = w; outH = h;
-    return R::CreateTextureCompressed(w, h, fmt, d, (int)used, mips, sizes);
+    return R::CreateTextureCompressed(w, h, fmt, flipped.data(), (int)used, mips, sizes);
 }
 
 static uint32_t DecodeDDS(const std::vector<uint8_t>& v, int& w, int& h) {
@@ -112,7 +160,7 @@ static uint32_t DecodeDDS(const std::vector<uint8_t>& v, int& w, int& h) {
         uint32_t four = *(uint32_t*)(d + 84);
         bool dxt5 = four == 0x35545844 || four == 0x34545844;   // DXT5/DXT4
         bool dxt1 = four == 0x31545844;
-        if (!dxt1 && !dxt5) return 0;
+        if (ww == 0 || hh == 0 || ww > 4096 || hh > 4096 || (!dxt1 && !dxt5)) return 0;
         return UploadDXT(d + 128, v.size() - 128, ww, hh, dxt5, w, h);
     }
     // BioWare DDS: width, height, colours (3 = DXT1, 4 = DXT5), base level size, alpha mean (float)

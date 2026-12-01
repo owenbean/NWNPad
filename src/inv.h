@@ -82,6 +82,7 @@ void ContainerPage(int dir);
 // icons
 uint32_t IconTex(const std::string& resref);
 void DrawIcon(const InvItem& it, float x, float y, float size, float alpha = 1.0f);
+void DrawIconRect(const InvItem& it, float x, float y, float maxW, float maxH, float alpha = 1.0f);
 
 // character sheet data
 struct CharInfo {

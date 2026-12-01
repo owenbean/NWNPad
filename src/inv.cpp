@@ -225,7 +225,7 @@ bool Fill(uint32_t id, InvItem& out) {
     {
         const TwoDA& t = TDA("baseitems");
         out.invW = std::max(1, std::min(4, t.Int(out.baseItem, "InvSlotWidth", 1)));
-        out.invH = std::max(1, std::min(4, t.Int(out.baseItem, "InvSlotHeight", 1)));
+        out.invH = std::max(1, std::min(6, t.Int(out.baseItem, "InvSlotHeight", 1)));
     }
     ReadIcon(it, out);
     return true;
@@ -627,36 +627,56 @@ const char* SlotName(int s) {
 
 uint32_t IconTex(const std::string& r) { return r.empty() ? 0 : Res_Texture(r.c_str()); }
 
-void DrawIcon(const InvItem& it, float x, float y, float size, float a) {
+static int NextPow2(int v) { int p = 1; while (p < v) p <<= 1; return p; }
+
+// NWN item icons live in power-of-two textures whose top-left (invW*32 x invH*32) holds the art
+// (scaled uniformly for 2x/4x HD texture packs); the remainder is transparent padding.
+static void IconCrop(int w, int h, int invW, int invH, float& u1, float& v1, float& cw, float& ch) {
+    if (w <= 0 || h <= 0) { u1 = v1 = 1.0f; cw = ch = 1.0f; return; }
+    int lw = std::max(1, invW) * 32;
+    int lh = std::max(1, invH) * 32;
+    int natW = NextPow2(lw), natH = NextPow2(lh);
+    int hd = std::max(1, std::min(w / natW, h / natH));
+    cw = std::min((float)w, (float)(lw * hd));
+    ch = std::min((float)h, (float)(lh * hd));
+    u1 = cw / (float)w;
+    v1 = ch / (float)h;
+}
+
+void DrawIconRect(const InvItem& it, float x, float y, float maxW, float maxH, float a) {
     bool any = false;
-    if (!it.usable) R::RoundRect(x, y, size, size, size * 0.12f, Col(150, 28, 22, (int)(150 * a)));   // like the original: red = can't use
+    float minS = std::min(maxW, maxH);
+    if (!it.usable) R::RoundRect(x, y, maxW, maxH, minS * 0.12f, Col(150, 28, 22, (int)(150 * a)));   // like the original: red = can't use
+    auto drawTex = [&](uint32_t t, int w, int h) {
+        float u1, v1, cw, ch;
+        IconCrop(w, h, it.invW, it.invH, u1, v1, cw, ch);
+        float s = std::min(maxW / cw, maxH / ch);
+        float dw = cw * s, dh = ch * s;
+        R::Image(t, x + (maxW - dw) * 0.5f, y + (maxH - dh) * 0.5f, dw, dh,
+                 Col(255, 255, 255, (int)(255 * a)), 0, 0, u1, v1);
+    };
     if (it.plt && !it.pltParts.empty()) {
         int w = 0, h = 0;
         uint32_t t = Res_PltTexture(it.pltParts, it.pltColors, &w, &h);
-        if (t) {
-            float aw = (float)(w > 0 ? w : 1), ah = (float)(h > 0 ? h : 1);
-            float s = size / (aw > ah ? aw : ah);
-            float dw = aw * s, dh = ah * s;
-            R::Image(t, x + (size - dw) * 0.5f, y + (size - dh) * 0.5f, dw, dh, Col(255, 255, 255, (int)(255 * a)));
-            return;
-        }
+        if (t) { drawTex(t, w, h); return; }
     }
     for (int i = 0; i < it.iconLayers; i++) {
         int w = 0, h = 0;
         uint32_t t = Res_Texture(it.icon[i].c_str(), &w, &h);
         if (!t) continue;
-        // keep aspect (icons are 32x32 .. 64x128); fit into the square
-        float aw = (float)(w > 0 ? w : 1), ah = (float)(h > 0 ? h : 1);
-        float s = size / (aw > ah ? aw : ah);
-        float dw = aw * s, dh = ah * s;
-        R::Image(t, x + (size - dw) * 0.5f, y + (size - dh) * 0.5f, dw, dh, Col(255, 255, 255, (int)(255 * a)));
+        drawTex(t, w, h);
         any = true;
     }
     if (!any) {
-        R::RoundRect(x + size * 0.1f, y + size * 0.1f, size * 0.8f, size * 0.8f, size * 0.12f, Col(60, 52, 42, (int)(200 * a)));
+        float ox = x + (maxW - minS) * 0.5f, oy = y + (maxH - minS) * 0.5f;
+        R::RoundRect(ox + minS * 0.1f, oy + minS * 0.1f, minS * 0.8f, minS * 0.8f, minS * 0.12f, Col(60, 52, 42, (int)(200 * a)));
         std::string l = it.name.empty() ? "?" : it.name.substr(0, 1);
-        R::TextCentered(FONT_TITLE, size * 0.45f, x + size * 0.5f, y + size * 0.22f, l.c_str(), Col(210, 180, 120, (int)(255 * a)));
+        R::TextCentered(FONT_TITLE, minS * 0.45f, ox + minS * 0.5f, oy + minS * 0.22f, l.c_str(), Col(210, 180, 120, (int)(255 * a)));
     }
+}
+
+void DrawIcon(const InvItem& it, float x, float y, float size, float a) {
+    DrawIconRect(it, x, y, size, size, a);
 }
 
 CharInfo Character(void* cre) {
