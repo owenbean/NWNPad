@@ -713,10 +713,10 @@ CharInfo Character(void* cre) {
     c.will = (signed char)F<char>(st, 0x99);
     c.ref = (signed char)F<char>(st, 0x9a);
     {
-        short lc = F<short>(st, 0xc6), ge = F<short>(st, 0xc8);
-        int ref = lc < 31 ? (ge < 31 ? 0x1359 : ge > 69 ? 0x1353 : 0x1356)
-                : lc < 70 ? (ge == 50 ? 0x1355 : ge < 31 ? 0x1358 : ge > 69 ? 0x1352 : 0x1355)
-                : (ge < 31 ? 0x1357 : ge < 70 ? 0x1354 : 0x1351);
+        short ge = F<short>(st, 0xc6), lc = F<short>(st, 0xc8);
+        int ref = ge < 31 ? (lc < 31 ? 0x1359 : lc > 69 ? 0x1353 : 0x1356)
+                : ge < 70 ? (lc == 50 ? 0x1355 : lc < 31 ? 0x1358 : lc > 69 ? 0x1352 : 0x1355)
+                : (lc < 31 ? 0x1357 : lc < 70 ? 0x1354 : 0x1351);
         c.alignment = Tlk(ref);
         bool up = true;
         for (auto& ch : c.alignment) { if (up && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32); up = ch == ' '; }

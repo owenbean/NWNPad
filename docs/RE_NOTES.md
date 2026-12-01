@@ -198,7 +198,7 @@ PackagesButton CustomizeButton PlayButton (CGuiCharGenCompleteableButton, comple
 creature id +0xbe8, char sheet panel +0x1a0.
 CCharacterPortraitPanel: creature id +0x370, CGuiPortraitSelect +0x378 (resrefs 17 bytes at +0x408 / count +0x410,
 tab set +0xf0); textures <resref>h/l/m/s, art fills the top 100/128 of the texture.
-Creature stats: gender +0x68, law/chaos +0xc6, good/evil +0xc8 (short, >= 70 lawful / good, <= 30 chaotic / evil).
+Creature stats: gender +0x68, good/evil +0xc6, law/chaos +0xc8 (short, >= 70 good / lawful, <= 30 evil / chaotic).
 
 ## Pop-ups
 Hook ?Activate@CGuiModalPanel@@QEAAXXZ; classes CPanelOk, CPanelOkCancel, CPanelOkScroll, CPanelYesNoCancel.

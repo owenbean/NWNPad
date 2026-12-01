@@ -749,7 +749,7 @@ void CharPanel_Draw() {
             field("Class", done("ClassButton") ? cls : "");
             std::string al;
             if (done("AlignButton") && st) {
-                int lc = F<short>(st, 0xc6), ge = F<short>(st, 0xc8);
+                int ge = F<short>(st, 0xc6), lc = F<short>(st, 0xc8);
                 std::string l1 = lc >= 70 ? "Lawful" : lc <= 30 ? "Chaotic" : "Neutral";
                 std::string g1 = ge >= 70 ? "Good" : ge <= 30 ? "Evil" : "Neutral";
                 al = (l1 == "Neutral" && g1 == "Neutral") ? "True Neutral" : l1 + " " + g1;
