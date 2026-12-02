@@ -9,10 +9,12 @@ namespace G {
 static volatile uint32_t g_frame;   // bumped by NewFrame(); per-frame caches compare against it
 uintptr_t base = 0;
 static void** g_ppAppManager = nullptr;   // CAppManager** (address of the exported global)
+static float (*g_pGetGUIScale)() = nullptr;
 
 bool Init() {
     base = (uintptr_t)GetModuleHandleA(nullptr);
     g_ppAppManager = (void**)GetProcAddress((HMODULE)base, "?g_pAppManager@@3PEAVCAppManager@@EA");
+    g_pGetGUIScale = (float (*)())GetProcAddress((HMODULE)base, "?GetGUIScale@CAurora@@SAMXZ");
     Log("image base %p, g_pAppManager @ %p", (void*)base, g_ppAppManager);
     return g_ppAppManager != nullptr;
 }
@@ -127,6 +129,13 @@ bool WorldToScreen(const Vec3& w, float& sx, float& sy) {
     typedef Vec3* (*fn)(void*, Vec3*, Vec3*, bool);
     Vec3 in = w, out = {0, 0, 0};
     ((fn)A(VA::Camera_MapToScreen))(c, &out, &in, true);
+    // Camera::MapToScreen shifts normalized coords by (+(s-1)/2, -(s-1)/2) when NWN:EE UI scale s != 1
+    float s = g_pGetGUIScale ? g_pGetGUIScale() : 1.0f;
+    if (s > 0.1f && s < 10.0f) {
+        float off = (s - 1.0f) * 0.5f;
+        out.x -= off;
+        out.y += off;
+    }
     sx = out.x; sy = out.y;          // normalized, origin top-left
     return true;
 }
