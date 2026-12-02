@@ -182,8 +182,9 @@ LB / RB switch tabs: Inventory, Character, Quickbar, Spells, Journal, Map, Syste
   The list on the right has the quests and the notes: d-pad selects (the map shows it), A follows
   / unfollows a quest. Left stick pans, LT / RT zoom, Y re-centres.
 * **System** - resume, quick save, save game (new save or overwrite, A twice to confirm),
-  load game (list with previews), rest, save character, the game's option screens and exit
-  to the main menu.
+  load game (list with previews), rest, save character, the game's option screens, **Switch to
+  Classic UI** (returns to the vanilla mouse-and-keyboard interface; open the Escape options menu
+  and click **Switch to Controller UI** to switch back), and exit to the main menu.
 
 Item descriptions (the examine text) are shown in the details pane of the inventory, loot
 and merchant windows; the right stick scrolls them.

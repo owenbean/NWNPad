@@ -1,6 +1,8 @@
 // NWNPad - hub "System" page: save / load lists, rest, options and exit (driving the game's options panel)
 #include "hub_pages.h"
 #include "hub.h"
+#include "ui.h"
+#include "hooks.h"
 #include "render.h"
 #include "game.h"
 #include "gamedata.h"
@@ -31,7 +33,7 @@ const uintptr_t VA_Internal_SendLoadGame = 0x1406df280;          // (internal, n
 // COptionsPanel button callbacks (Win): {object, function} pairs filled in PostAttachmentInitialize
 const size_t OP_SaveChar = 0x418, OP_Video = 0x500, OP_Controls = 0x6d0, OP_Exit = 0x7b8, OP_Game = 0x988;
 
-enum Act { A_RESUME, A_QUICKSAVE, A_SAVE, A_LOAD, A_REST, A_SAVECHAR, A_GAME, A_VIDEO, A_CONTROLS, A_EXIT };
+enum Act { A_RESUME, A_QUICKSAVE, A_SAVE, A_LOAD, A_REST, A_SAVECHAR, A_GAME, A_VIDEO, A_CONTROLS, A_CLASSIC, A_EXIT };
 struct Entry { Act act; const char* label; const char* desc; };
 const Entry ENTRIES[] = {
     {A_RESUME, "Resume", "Back to the game."},
@@ -43,6 +45,7 @@ const Entry ENTRIES[] = {
     {A_GAME, "Game options", "Difficulty, feedback, sound, interface and gameplay settings."},
     {A_VIDEO, "Video", "Resolution, display mode, graphics quality and UI scaling."},
     {A_CONTROLS, "Keyboard", "Keyboard bindings (the gamepad layout is fixed by NWNPad)."},
+    {A_CLASSIC, "Switch to Classic UI", "Return to the game's original mouse and keyboard interface. Open the Escape menu to switch back."},
     {A_EXIT, "Exit to main menu", "Leave the current game. You will be asked to confirm."},
 };
 const int N = sizeof(ENTRIES) / sizeof(ENTRIES[0]);
@@ -226,6 +229,7 @@ void Do(Act a) {
     case A_GAME: off = OP_Game; break;
     case A_VIDEO: off = OP_Video; break;
     case A_CONTROLS: off = OP_Controls; break;
+    case A_CLASSIC: Hub_Close(); UI_SetClassicMode(true); return;
     case A_EXIT: off = OP_Exit; break;
     }
     Log("system: %s", ENTRIES[g_sel].label);
@@ -350,7 +354,7 @@ void Draw(float x, float y, float w, float h, float a) {
         Col c = !en ? Theme::TextFaint : sel ? Col(255, 244, 222) : Theme::Text;
         float fs = px(25);
         Text(FONT_TITLE, fs, lx + px(26), ry + (rowH - LineHeight(FONT_TITLE, fs)) * 0.5f, e.label, c.alpha(a));
-        if (i == 1 || i == 4 || i == 8) RoundRect(lx + px(16), ry + rowH - px(1), lw - px(32), px(1), 0, Theme::Line.alpha(0.25f * a));
+        if (i == 1 || i == 4 || i == 9) RoundRect(lx + px(16), ry + rowH - px(1), lw - px(32), px(1), 0, Theme::Line.alpha(0.25f * a));
     }
     // right: where you are + what the entry does
     float rx = lx + lw + px(70), rw = x + w - px(60) - rx;
@@ -412,6 +416,173 @@ void HubSystem_Update() {
 void HubSystem_ShowLoad() {
     Hub_ShowTab("System");
     ReadSaves(); g_mode = M_LOAD; g_lsel = 0; g_lscroll = 0; g_confirm = -1; g_fromDeath = true;
+}
+
+// ---- Controller UI <-> Classic UI overlay button next to COptionsPanel -------------------------
+namespace {
+struct PanelBounds { void* panel = nullptr; int gw = 0, gh = 0; int left = 0, right = 0, bottom = 0, top = 0; bool valid = false; };
+struct ToggleBtn { float x = 0, y = 0, w = 0, h = 0; bool visible = false; };
+PanelBounds g_optBounds;
+ToggleBtn g_classicBtn;
+bool g_classicHover = false, g_classicPressed = false, g_classicPrevMouse = false;
+
+const char* ToggleLabel() { return UI_ClassicMode() ? "Switch to Controller UI" : "Switch to Classic UI"; }
+
+bool WindowFocused() {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId();
+}
+bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+void* ActiveOptionsPanel() {
+    if (!Player() || Hub_Open() || g_waiting) return nullptr;
+    if (!UI_ClassicMode() && !UI_PadPresent()) return nullptr;
+    void* p = OptionsPanel();
+    if (!p || !Readable(p, 0xc0)) return nullptr;
+    if ((F<uint32_t>(p, 0xb0) & 2) != 0) return nullptr;
+    if (TopModal() != p) return nullptr;
+    return p;
+}
+
+bool MeasureOptionsPanel(void* p, int gw, int gh) {
+    if (g_optBounds.panel == p && g_optBounds.gw == gw && g_optBounds.gh == gh) return g_optBounds.valid;
+    g_optBounds = {};
+    g_optBounds.panel = p; g_optBounds.gw = gw; g_optBounds.gh = gh;
+    void* gm = GuiMan();
+    if (!gm || !o_GuiObjectHitCheck || gw <= 0 || gh <= 0) return false;
+    int cx = gw / 2, cy = gh / 2;
+    bool found = false;
+    for (int dy = 0; dy <= 80 && !found; dy += 16) {
+        for (int sgn = -1; sgn <= 1; sgn += 2) {
+            int ty = cy + dy * sgn;
+            if (ty >= 0 && ty < gh && o_GuiObjectHitCheck(gm, cx, ty, 1, 1) != nullptr) { cy = ty; found = true; break; }
+            if (dy == 0) break;
+        }
+    }
+    if (!found) { F<void*>(gm, 0x78) = nullptr; return false; }
+    auto scan = [&](int dx, int dy) {
+        int x = cx, y = cy, lastX = cx, lastY = cy, miss = 0;
+        for (int step = 0; step < 300; step++) {
+            x += dx * 8; y += dy * 8;
+            if (x < 0 || x >= gw || y < 0 || y >= gh) break;
+            if (o_GuiObjectHitCheck(gm, x, y, 1, 1) != nullptr) { lastX = x; lastY = y; miss = 0; }
+            else if (++miss >= 3) break;
+        }
+        return dx ? lastX : lastY;
+    };
+    g_optBounds.left = scan(-1, 0);
+    g_optBounds.right = scan(1, 0);
+    g_optBounds.bottom = scan(0, -1);
+    g_optBounds.top = scan(0, 1);
+    F<void*>(gm, 0x78) = nullptr;           // clear CGuiMan hit cache
+    g_optBounds.valid = (g_optBounds.right > g_optBounds.left && g_optBounds.top > g_optBounds.bottom);
+    return g_optBounds.valid;
+}
+
+bool UpdateClassicBtn(void* p) {
+    void* gm = GuiMan();
+    if (!gm || W() <= 0 || H() <= 0) return false;
+    int gw = F<int>(gm, 0xb8), gh = F<int>(gm, 0xbc);
+    if (gw <= 0 || gh <= 0) return false;
+    bool ok = MeasureOptionsPanel(p, gw, gh);
+    float fs = px(22);
+    float bw = TextWidth(FONT_TITLE, fs, ToggleLabel()) + px(48);
+    float bh = px(54);
+    float pRight = ok ? g_optBounds.right * (float)W() / (float)gw : W() * 0.5f + px(200);
+    float pTop   = ok ? (float)H() - g_optBounds.top * (float)H() / (float)gh : H() * 0.5f - px(180);
+    float pBot   = ok ? (float)H() - g_optBounds.bottom * (float)H() / (float)gh : H() * 0.5f + px(180);
+    float bx = pRight + px(20);
+    float by = pTop;
+    if (bx + bw > W() - px(16)) {
+        bx = (W() - bw) * 0.5f;
+        by = fminf(pBot + px(16), H() - bh - px(16));
+    }
+    by = fmaxf(px(16), fminf(by, H() - bh - px(16)));
+    g_classicBtn = {bx, by, bw, bh, true};
+    return true;
+}
+}  // namespace
+
+void* HubSystem_OptionsPanel() { return ActiveOptionsPanel(); }
+
+bool HubSystem_ClassicHit(int gx, int gy) {
+    if (!g_classicBtn.visible || !ActiveOptionsPanel()) return false;
+    void* gm = GuiMan();
+    if (!gm) return false;
+    int gw = F<int>(gm, 0xb8), gh = F<int>(gm, 0xbc);
+    if (gw <= 0 || gh <= 0 || W() <= 0 || H() <= 0) return false;
+    float sx = gx * (float)W() / (float)gw;
+    float sy = (float)H() - gy * (float)H() / (float)gh;
+    return sx >= g_classicBtn.x && sx <= g_classicBtn.x + g_classicBtn.w &&
+           sy >= g_classicBtn.y && sy <= g_classicBtn.y + g_classicBtn.h;
+}
+
+void HubSystem_ClassicInput() {
+    void* p = ActiveOptionsPanel();
+    if (!p) {
+        g_classicBtn.visible = false;
+        g_classicHover = g_classicPressed = false;
+        g_optBounds.panel = nullptr;
+        return;
+    }
+    bool wasVis = g_classicBtn.visible;
+    if (!UpdateClassicBtn(p)) return;
+    if (!wasVis) { g_classicPrevMouse = KeyDown(VK_LBUTTON); g_classicPressed = false; }
+
+    bool focused = WindowFocused();
+    g_classicHover = false;
+    if (focused) {
+        void* gm = GuiMan();
+        int gw = gm ? F<int>(gm, 0xb8) : 0, gh = gm ? F<int>(gm, 0xbc) : 0;
+        if (gw > 0 && gh > 0) {
+            float mx = F<int>(gm, 0xd4) * (float)W() / (float)gw;
+            float my = (float)H() - F<int>(gm, 0xd8) * (float)H() / (float)gh;
+            g_classicHover = (mx >= g_classicBtn.x && mx <= g_classicBtn.x + g_classicBtn.w &&
+                              my >= g_classicBtn.y && my <= g_classicBtn.y + g_classicBtn.h);
+        }
+    }
+    bool down = focused && KeyDown(VK_LBUTTON);
+    bool clicked = false;
+    if (down && !g_classicPrevMouse) {
+        g_classicPressed = g_classicHover;
+    } else if (!down && g_classicPrevMouse) {
+        if (g_classicPressed && g_classicHover) clicked = true;
+        g_classicPressed = false;
+    }
+    g_classicPrevMouse = down;
+
+    if (clicked) {
+        bool nextClassic = !UI_ClassicMode();
+        g_classicBtn.visible = false;
+        g_classicHover = g_classicPressed = false;
+        g_optBounds.panel = nullptr;
+        g_waiting = false;
+        if (void* g = GIG()) {
+            typedef void (*fn)(void*);
+            ((fn)A(VA_GuiInGame_HandleOptionsButton))(g);       // close COptionsPanel
+        }
+        UI_SetClassicMode(nextClassic);
+    }
+}
+
+void HubSystem_DrawClassicToggle() {
+    void* p = ActiveOptionsPanel();
+    if (!p) { g_classicBtn.visible = false; return; }
+    if (!UpdateClassicBtn(p)) return;
+    const auto& r = g_classicBtn;
+    UIK::Panel(r.x, r.y, r.w, r.h, px(12), 0.96f);
+    if (g_classicHover) {
+        RoundRect(r.x + px(2), r.y + px(2), r.w - px(4), r.h - px(4), px(10),
+                  Theme::Gold.alpha(g_classicPressed ? 0.28f : 0.16f));
+        RoundRectBorder(r.x, r.y, r.w, r.h, px(12), px(1.5f), Theme::Gold.alpha(0.85f));
+    }
+    float fs = px(22);
+    Col tc = g_classicHover ? Col(255, 244, 222) : Theme::Gold;
+    TextCentered(FONT_TITLE, fs, r.x + r.w * 0.5f, r.y + (r.h - LineHeight(FONT_TITLE, fs)) * 0.5f,
+                 ToggleLabel(), tc);
 }
 
 

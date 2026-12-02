@@ -12,6 +12,7 @@
 #include "config.h"
 #include "log.h"
 #include "hub.h"
+#include "ui.h"
 #include "gamedata.h"
 #include "questmark.h"
 #include <cstdio>
@@ -231,7 +232,7 @@ static bool g_padGameplay = false;
 // parked mouse. The pad cursor (generic panels) keeps the real mouse behaviour.
 bool Control_HoverOverride(void** obj) {
     void* pl = Player();
-    if (!g_cfg.enabled || !pl || !g_pad.connected) return false;
+    if (!g_cfg.enabled || !pl || !g_pad.connected || UI_ClassicMode()) return false;
     if (g_pad.now - g_ctl.lastPadUse > 30.0 || Cursor_Active()) return false;
     void* o = g_padGameplay && g_ctl.softTarget ? GetObj(g_ctl.softTarget) : nullptr;
     *obj = o == pl ? nullptr : o;
@@ -546,7 +547,12 @@ void Control_PreInput(void* in) {
     Pad_Update();
     if (!g_cfg.enabled) return;
     if (g_pad.held || g_pad.lx || g_pad.ly || g_pad.rx || g_pad.ry) { g_ctl.padActive = true; g_ctl.lastPadUse = g_pad.now; }
-    if (!g_pad.connected) { g_moving = false; Control_UIWantsInput(); return; }   // keeps HUD / panels in sync
+    if (!g_pad.connected || UI_ClassicMode()) {
+        g_moving = false; g_padGameplay = false; g_ctl.softTarget = 0; g_ctl.locked = false;
+        g_ctl.pauseCursor = false; g_curWas = false; g_aArmed = false; g_aHeldForRadial = false;
+        Control_UIWantsInput();
+        return;
+    }   // keeps HUD / panels in sync
 
     void* player = Player();
     void* cap = Captured();
@@ -700,7 +706,7 @@ void Control_Drive(void* in, void (*orig)(void*)) {
     void* player = Player();
     static bool wasMoving = false;
     if (!g_cfg.enabled || !player) { wasMoving = false; orig(in); return; }
-    bool moving = g_moving && g_pad.connected;
+    bool moving = g_moving && g_pad.connected && !UI_ClassicMode();
     if (moving) {
         bool run = g_moveMag >= g_cfg.walkThreshold;
         if (!wasMoving) {

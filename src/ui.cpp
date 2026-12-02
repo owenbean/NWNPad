@@ -52,17 +52,34 @@ bool UI_PanelHandled(void* panel) {
 
 // called from the game's input processing (before gameplay controls)
 // the gamepad HUD replaces the game's HUD only while a pad is in use (short drop-outs ignored)
+static bool g_classicMode = false;
+bool UI_ClassicMode() { return g_classicMode; }
+void UI_SetClassicMode(bool classic) {
+    if (g_classicMode == classic) return;
+    g_classicMode = classic;
+    Log("UI mode: %s", classic ? "Classic" : "Controller");
+}
+
 bool UI_PadPresent() {
     static double lastSeen = -100;
     if (g_pad.connected) lastSeen = g_pad.now;
+    if (g_classicMode) return false;
     return g_pad.now - lastSeen < 5.0;
 }
 
 bool Control_UIWantsInput() {
     void* pl = G::Player();
     HUD_UpdatePanels(pl != nullptr && UI_PadPresent());
-    if (!g_pad.connected) { Popup_Frame(); CharPanel_Frame(); Cursor_SetMouseVisible(true); return false; }
+    if (!g_pad.connected || g_classicMode) {
+        Popup_Frame(); CharPanel_Frame();
+        Cursor_Update(false);
+        Cursor_SetMouseVisible(true);
+        if (g_classicMode) HubSystem_ClassicInput();
+        return false;
+    }
     HubSystem_Update();
+    HubSystem_ClassicInput();
+    if (g_classicMode) return false;
     Popup_Frame();
     CharPanel_Frame();
     if (Rest_Input()) return true;
@@ -139,9 +156,10 @@ static void UI_Frame(HDC hdc) {
     TalkLog_Frame(Dialog_Panel() != nullptr);
     if (UI_PadPresent()) CharPanel_Draw();
     if (UI_PadPresent()) Popup_Draw();
-    if (g_pad.connected) Cursor_Draw();
+    if (pl) HubSystem_DrawClassicToggle();
+    if (g_pad.connected && !g_classicMode) Cursor_Draw();
     bool menus = Hub_Open() || Loot_Active() || Store_Active();
-    if (pl && g_pad.connected && !Cursor_Active() && !Dialog_Active() && !Death_Active() && (!menus || g_ctl.radialOpen)) {
+    if (pl && g_pad.connected && !g_classicMode && !Cursor_Active() && !Dialog_Active() && !Death_Active() && (!menus || g_ctl.radialOpen)) {
         if (g_ctl.radialOpen) {
             HintItem h[] = {{GL_LS, "Choose"}, {GL_A, "Select"}, {GL_Y, "Back"}, {GL_B, "Close"}};
             UI_DrawHints(h, 4, 0.95f);
