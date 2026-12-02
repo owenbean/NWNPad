@@ -3,6 +3,7 @@
 #include "game.h"
 #include "log.h"
 #include "control.h"
+#include "popup.h"
 #include "MinHook.h"
 #include <windows.h>
 #include <cstring>
@@ -51,12 +52,14 @@ static int hk_FHC_NonHostile(void* in, void** obj, void* pos, int* walk, int p4)
 }
 static void* hk_GuiObjectHitCheck(void* gm, int x, int y, int p3, int p4) {
     if (g_hitOverride.active) return nullptr;
+    if (void* p = Popup_Panel()) return p;
     return o_GuiObjectHitCheck(gm, x, y, p3, p4);
 }
 
 // mouse-over feedback (hilite, name plate, cursor shape): while playing with the pad the
 // "hovered" object is the gamepad soft target
 static void hk_UpdateMouseCursor(void* in, int p) {
+    if (Popup_Active()) { o_UpdateMouseCursor(in, p); return; }
     extern bool Control_HoverOverride(void** obj);
     void* obj = nullptr;
     if (Control_HoverOverride(&obj)) {

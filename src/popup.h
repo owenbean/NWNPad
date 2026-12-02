@@ -2,6 +2,7 @@
 #pragma once
 void Popup_InstallHooks();
 bool Popup_Active();
+void* Popup_Panel();
 bool Popup_Handled(void* panel);
 bool Popup_KeepHidden(void* panel);   // panel is shown by the gamepad dialog (no cursor needed)
 bool Popup_Input();                // true while a pop-up has the input
