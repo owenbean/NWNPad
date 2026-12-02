@@ -16,6 +16,10 @@ static XInputSetState_t pSetState = nullptr;
 static LARGE_INTEGER g_freq, g_t0;
 static double g_rumbleUntil = 0;
 static int g_userIndex = -1;
+static bool g_slotPresent[4] = {};
+static WORD g_prevButtons[4] = {};
+static BYTE g_prevLT[4] = {}, g_prevRT[4] = {};
+static bool g_prevStick[4] = {};
 
 static int bitIndex(uint32_t b) { int i = 0; while (b > 1) { b >>= 1; i++; } return i; }
 double Pad::Held(uint32_t b) const { return (held & b) ? holdTime[bitIndex(b)] : 0.0; }
@@ -48,6 +52,15 @@ static void radialDeadzone(float& x, float& y, float dz) {
     if (n > 1) n = 1;
     x = x / m * n; y = y / m * n;
 }
+static bool stickMoved(SHORT x, SHORT y, float dz) {
+    float fx = stickAxis(x), fy = stickAxis(y);
+    float thr = dz > 0.25f ? dz : 0.25f;
+    return fx * fx + fy * fy > thr * thr;
+}
+static bool padStickActive(const XGP& g) {
+    return stickMoved(g.sThumbLX, g.sThumbLY, g_cfg.deadzoneL) ||
+           stickMoved(g.sThumbRX, g.sThumbRY, g_cfg.deadzoneR);
+}
 
 void Pad_Update() {
     LARGE_INTEGER t; QueryPerformanceCounter(&t);
@@ -59,20 +72,66 @@ void Pad_Update() {
     XGP gp = {};
     bool ok = false;
     if (pGetState) {
-        XST st;
-        if (g_userIndex >= 0 && pGetState(g_userIndex, &st) == 0) { gp = st.Gamepad; ok = true; }
-        else {
-            // one slot at a time (an empty slot can take milliseconds to answer), all four within a second
-            static double nextScan = 0;
-            static int slot = 0;
-            if (now >= nextScan) {
-                nextScan = now + 0.25;
-                int i = slot; slot = (slot + 1) & 3;
-                if (pGetState(i, &st) == 0) { g_userIndex = i; gp = st.Gamepad; ok = true; Log("pad connected on slot %d", i); }
-                if (!ok) g_userIndex = -1;
+        XST st[4] = {};
+        // Poll every currently connected slot each frame
+        for (int i = 0; i < 4; i++) {
+            if (!g_slotPresent[i]) continue;
+            if (pGetState(i, &st[i]) != 0) {
+                g_slotPresent[i] = false;
+                g_prevButtons[i] = 0; g_prevLT[i] = g_prevRT[i] = 0; g_prevStick[i] = false;
+                Log("pad disconnected on slot %d", i);
+                if (g_userIndex == i) { g_userIndex = -1; g_rumbleUntil = 0; }
             }
         }
-        if (!ok && g_userIndex >= 0) { Log("pad disconnected"); g_userIndex = -1; }
+        // Probe one disconnected slot at a time (empty slots can take milliseconds to answer)
+        static double nextScan = 0;
+        static int slot = 0;
+        if (now >= nextScan) {
+            nextScan = now + 0.25;
+            for (int k = 0; k < 4; k++) {
+                int i = slot; slot = (slot + 1) & 3;
+                if (g_slotPresent[i]) continue;
+                if (pGetState(i, &st[i]) == 0) {
+                    g_slotPresent[i] = true;
+                    g_prevButtons[i] = st[i].Gamepad.wButtons;
+                    g_prevLT[i] = st[i].Gamepad.bLeftTrigger;
+                    g_prevRT[i] = st[i].Gamepad.bRightTrigger;
+                    g_prevStick[i] = padStickActive(st[i].Gamepad);
+                    Log("pad connected on slot %d", i);
+                }
+                break;
+            }
+        }
+        // Switch active slot when another connected controller receives a new button, trigger, or stick input
+        int switchTo = -1;
+        for (int i = 0; i < 4; i++) {
+            if (!g_slotPresent[i] || i == g_userIndex) continue;
+            const XGP& g = st[i].Gamepad;
+            bool newBtn = (g.wButtons & ~g_prevButtons[i]) != 0;
+            bool newTrig = (g.bLeftTrigger > 90 && g_prevLT[i] <= 90) || (g.bRightTrigger > 90 && g_prevRT[i] <= 90);
+            bool newStick = padStickActive(g) && !g_prevStick[i];
+            if (newBtn || newTrig || newStick) { switchTo = i; break; }
+        }
+        if (switchTo >= 0 && switchTo != g_userIndex) {
+            if (g_userIndex >= 0 && g_slotPresent[g_userIndex] && g_rumbleUntil > 0 && pSetState) {
+                XVIB v = {0, 0}; pSetState(g_userIndex, &v); g_rumbleUntil = 0;
+            }
+            g_userIndex = switchTo;
+            Log("pad active slot %d", g_userIndex);
+        }
+        if (g_userIndex < 0) {
+            for (int i = 0; i < 4; i++) {
+                if (g_slotPresent[i]) { g_userIndex = i; Log("pad active slot %d", i); break; }
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            if (!g_slotPresent[i]) continue;
+            g_prevButtons[i] = st[i].Gamepad.wButtons;
+            g_prevLT[i] = st[i].Gamepad.bLeftTrigger;
+            g_prevRT[i] = st[i].Gamepad.bRightTrigger;
+            g_prevStick[i] = padStickActive(st[i].Gamepad);
+        }
+        if (g_userIndex >= 0 && g_slotPresent[g_userIndex]) { gp = st[g_userIndex].Gamepad; ok = true; }
     }
     g_pad.connected = ok;
     uint32_t b = ok ? gp.wButtons : 0;
